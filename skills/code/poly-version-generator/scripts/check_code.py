@@ -43,7 +43,6 @@ def _ignored(rel: Path) -> bool:
     return rel.name.endswith((".class", ".iml", ".log", ".tmp", ".bak")) or rel.name.startswith("~$")
 
 def find_versions(area_root: Path) -> list[Path]:
-    """区里所有 `v数字` 版本目录，按名字排序。"""
     if not area_root.is_dir():
         return []
     return sorted(p for p in area_root.iterdir()
@@ -53,15 +52,14 @@ def find_versions(area_root: Path) -> list[Path]:
 def _declared_source_root(area_root: Path) -> str:
     """源码根由区文档的 `source_root` 声明；未声明就拒绝运行。
 
-    真源在 `audit_layout.require_source_root` —— 两个脚本必须用同一个源码根，
-    否则一个按 `src` 查、一个按 `demo/src` 查，结论互相矛盾。
+    真源在 `audit_layout.require_source_root` —— 不在这里另读一份。
     """
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import audit_layout as _al
     return _al.require_source_root(area_root)
 
 def source_files(src: Path) -> list[Path]:
-    """`src/` 下所有参与检查的源文件（相对 src 的路径）。"""
+    """源码根下所有参与检查的源文件（相对源码根的路径）。"""
     if not src.is_dir():
         return []
     out: list[Path] = []
@@ -155,7 +153,6 @@ def check_compile(version_dir: Path, javac: str, out_root: Path,
 
 def check_classpath_hygiene(version_dir: Path, out_root: Path,
                             source_root: str = "src") -> list[str]:
-    """本版 out 目录必须专属：兄弟版本的 out 不得被复用。"""
     problems: list[str] = []
     for name in BUILD_DIRS:
         inside = version_dir / name

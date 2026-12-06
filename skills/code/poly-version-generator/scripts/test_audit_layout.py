@@ -37,20 +37,18 @@ def main() -> int:
         area = _mk_area(d)
         flat = A.POLY_VERSION
 
-        # 文本源码：能解码。用词检查要扫到它。
         (area / "v01" / "src" / "Main.java").write_text(
             "public class Main { /* v30 */ }\n", encoding="utf-8")
         files = {str(p) for p in A._source_files(area / "v01", flat)}
         assert any(f.endswith("Main.java") for f in files), files
 
-        # 二进制资源：不能当文本读，必须被筛掉 —— 否则字节凑出的「v30」造成假阳性。
+        # 二进制必须被筛掉 —— 否则字节凑出的「v30」造成假阳性。
         jpg = area / "v01" / "src" / "bg2.jpg"
         jpg.write_bytes(bytes(range(256)) * 4 + b"v30")
         assert not A._is_text_file(jpg), "二进制文件不该判为文本"
         files = {str(p) for p in A._source_files(area / "v01", flat)}
         assert not any(f.endswith("bg2.jpg") for f in files), files
 
-        # 源码根不存在的版本：平静返回空。
         (area / "v02").mkdir()
         assert A._source_files(area / "v02", flat) == []
 
@@ -59,9 +57,8 @@ def main() -> int:
         prof = dataclasses.replace(flat, source_root="demo/src")
         files = {str(p) for p in A._source_files(wrapped / "v01", prof)}
         assert any(f.endswith("Main.java") for f in files), files
-        # 包装层 demo/ 必须算允许的顶层目录，否则整批误报「多出目录」。
+        # 包装层必须算允许的顶层目录，否则整批误报「多出目录」。
         assert "demo" in A._allowed_root_dirs({}, prof)
-        # 声明 demo/src 时，源码集不能把 vNN/src 下的文件算进来。
         assert not A._source_files(wrapped / "v01", flat), "src 不该被当源码根"
 
         # ── 未声明 source_root 必须拒绝运行 ──
@@ -73,7 +70,6 @@ def main() -> int:
         else:
             raise AssertionError("未声明 source_root 时应拒绝运行")
 
-        # 声明后能读出归一值；含 `..` 的必须被拒。
         (area / "项目总结.md").write_text(
             "- `source_root` = `demo/src`\n", encoding="utf-8")
         assert A.require_source_root(area) == "demo/src"

@@ -57,7 +57,6 @@ SOURCE_ROOT_REQUIRED = """× 区文档没有声明 `source_root` —— 本技�
 
 
 def _normalize_source_root(raw: str) -> str:
-    """校验并归一 `source_root`：必须是 `vNN/` 下的相对路径。"""
     val = raw.strip().replace("\\", "/")
     if not val.strip():
         raise SystemExit("× `source_root` 不能为空 —— 写明源码根相对 `vNN/` 的路径，如 `src` 或 `demo/src`")
@@ -76,8 +75,7 @@ def _normalize_source_root(raw: str) -> str:
 def require_source_root(area_root: Path) -> str:
     """读区文档声明的 `source_root`；未声明就拒绝运行。
 
-    `check_code.py` 从这里取 —— 两个脚本必须用同一个源码根，否则一个按 `src`
-    查、一个按 `demo/src` 查，结论互相矛盾。
+    `check_code.py` 也从这里取 —— 两个脚本各读一份必然漂，结论会互相矛盾。
     """
     _mapping, _key, config, _doc = _read_area_meta(area_root)
     if "source_root" not in config:
@@ -98,7 +96,6 @@ def _config_pairs(text: str) -> list[tuple[str, str]]:
 
 
 def _live_mapping(mapping: dict[str, str]) -> dict[str, str]:
-    """滤掉已失效的映射键，只留仍然生效的（`<Xxx>`、`<报告名>` 等）。"""
     return {k: v for k, v in mapping.items() if k not in DEAD_MAPPING_KEYS}
 
 IGNORE_DIRS: set[str] = {
@@ -120,8 +117,6 @@ IGNORE_GLOBS: list[str] = [
 
 @dataclass(frozen=True)
 class Profile:
-    """一套版本区规矩。"""
-
     key: str
     title: str
     intro: str
@@ -172,7 +167,6 @@ AREA_FILES: tuple[tuple[str, str], ...] = (
 
 
 def _is_ignored(rel: Path) -> bool:
-    """相对路径是否属于「审计不看」的产物。"""
     if any(part in IGNORE_DIRS for part in rel.parts):
         return True
     return any(fnmatch.fnmatch(rel.name, g) for g in IGNORE_GLOBS)
@@ -229,7 +223,6 @@ def _classify_config(raw: list[tuple[str, str]]
 
 def _read_area_meta(area_root: Path
                     ) -> tuple[dict[str, str], str | None, dict[str, str], Path | None]:
-    """读区根文档里的配置行 —— 占位符映射、profile 声明、以及可选的配置覆盖。"""
     for name in AREA_DOC_CANDIDATES:
         doc = area_root / name
         if not doc.is_file():
@@ -246,7 +239,6 @@ def _posix(p: str | Path) -> str:
 
 
 def _source_files(version_dir: Path, profile: Profile) -> list[Path]:
-    """交付源码文件集（相对 vNN/ 的路径）—— 用词检查的对象。"""
     root = Path(profile.source_root)
     src = version_dir / root
     if not src.is_dir():
@@ -269,7 +261,6 @@ def _is_text_file(path: Path) -> bool:
 
 
 def _actual_files(version_dir: Path) -> list[Path]:
-    """版本目录内参与审计的实际文件，已忽略产物。"""
     out: list[Path] = []
     for p in sorted(version_dir.rglob("*")):
         if not p.is_file():
@@ -282,7 +273,6 @@ def _actual_files(version_dir: Path) -> list[Path]:
 
 
 def _entry_name(mapping: dict[str, str], profile: Profile) -> str | None:
-    """本 profile 的入口文件名（展开占位符后）。"""
     tmpl = profile.entry
     if not tmpl:
         return None
@@ -290,7 +280,6 @@ def _entry_name(mapping: dict[str, str], profile: Profile) -> str | None:
 
 
 def _allowed_root_names(mapping: dict[str, str], profile: Profile) -> set[str]:
-    """版本根允许出现的文件/目录名（SPEC 展开后）。"""
     allowed: set[str] = set()
     for tmpl, _, _ in profile.spec:
         if tmpl.endswith("/"):
@@ -311,7 +300,6 @@ def _allowed_root_dirs(mapping: dict[str, str], profile: Profile) -> set[str]:
 
 def _stray_root_dirs(version_dir: Path, mapping: dict[str, str],
                      profile: Profile) -> list[str]:
-    """版本根下不该出现的目录（源码目录、顺手建的空目录等）。"""
     allowed = _allowed_root_dirs(mapping, profile)
     return [p.name for p in sorted(version_dir.iterdir())
             if p.is_dir() and p.name not in allowed and not _is_ignored(Path(p.name))]
@@ -319,7 +307,6 @@ def _stray_root_dirs(version_dir: Path, mapping: dict[str, str],
 
 def _top_level_strays(version_dir: Path, mapping: dict[str, str],
                       profile: Profile) -> list[str]:
-    """版本根下既不在 SPEC、后缀也不在白名单里的文件 —— 即「多出来的」。"""
     allowed = _allowed_root_names(mapping, profile)
     globs = [g for _, g in profile.glob_required]
     strays: list[str] = []
@@ -421,7 +408,6 @@ def audit_version(version_dir: Path, mapping: dict[str, str],
 
 
 def audit_area_docs(area_root: Path) -> list[str]:
-    """区根不该再有旧文档：内容应已并入唯一的 `项目总结.md`。"""
     problems: list[str] = []
     for name in LEGACY_AREA_DOCS:
         if (area_root / name).is_file():
@@ -433,7 +419,6 @@ def audit_area_docs(area_root: Path) -> list[str]:
 
 
 def find_versions(area_root: Path) -> list[Path]:
-    """找出版本区里所有 `v数字` 形式的目录，按名字排序。"""
     if not area_root.is_dir():
         return []
     return sorted(p for p in area_root.iterdir()
@@ -442,7 +427,6 @@ def find_versions(area_root: Path) -> list[Path]:
 
 def _apply_config(profile: Profile, config: dict[str, str],
                   notes: list[str], mapping: dict[str, str] | None = None) -> Profile:
-    """把区文档里的配置覆盖应用到 profile 上，返回展开后的 profile。"""
     if "source_root" not in config:
         raise SystemExit(SOURCE_ROOT_REQUIRED)
 
@@ -497,7 +481,6 @@ def _split_config_list(raw: str) -> list[str]:
 
 def _resolve_profile(area_root: Path, explicit: str | None
                      ) -> tuple[Profile, dict[str, str], list[str]]:
-    """定下本次审计/生成用哪套 profile，返回 (profile, mapping, 提示行)。"""
     mapping, doc_key, config, doc = _read_area_meta(area_root)
     notes: list[str] = []
 
@@ -627,7 +610,6 @@ def _tree_rows(profile: Profile, mapping: dict[str, str]) -> list[tuple[int, str
 
 def _tree_lines(area_name: str, profile: Profile,
                 mapping: dict[str, str]) -> list[str]:
-    """渲染文件树。分支符号由「同级中是否最后一项」决定，缩进由级数决定。"""
     rows = _tree_rows(profile, mapping)
     lines = [f"{area_name}/"]
     for i, (lvl, text) in enumerate(rows):
@@ -651,7 +633,6 @@ def _tree_lines(area_name: str, profile: Profile,
 
 def _section_head(area_name: str, profile: Profile,
                   mapping: dict[str, str]) -> list[str]:
-    """规范节的开头：标题、profile 声明、树。"""
     out: list[str] = [EMIT_HEADER, "", "## 一、目录与文件树（硬性）", ""]
     out.append(
         f"`{area_name}/` 下每版一个独立目录，互不写入。"
@@ -691,7 +672,6 @@ def _doc_layer_block() -> list[str]:
 
 
 def _footer_notes() -> list[str]:
-    """收尾：一句边界声明 —— 本规范不管代码怎么写。"""
     return [
         "> 抽象方式、模块拆分、命名细节各版自定 —— 本规范只管「放在哪、叫什么」。",
         "",
@@ -749,7 +729,6 @@ def build_poly_version_section(area_name: str, mapping: dict[str, str],
 
 
 def build_section(area_name: str, mapping: dict[str, str], profile: Profile) -> str:
-    """按 profile 生成区根文档里那一节规范，含首尾边界标记。"""
     body = build_poly_version_section(area_name, mapping, profile)
     return f"{body}\n{EMIT_FOOTER}"
 
