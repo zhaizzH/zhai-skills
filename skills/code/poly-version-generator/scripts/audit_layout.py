@@ -46,15 +46,10 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-def build_run_contract(area_name: str) -> str:
-    """转发到 check_code.py —— 编译/运行约定的真源在那里。
-
-    不在本文件里重写一份：两处规则必然漂，而「每版独立 out」的表述与
-    check_code.py 实际执行的检查必须逐字一致。
-    """
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import check_code
-    return check_code.build_run_contract(area_name)
+# 注：编译/运行约定的真源在 `check_code.py` 的 `build_run_contract`。
+# 本文件曾有一个转发函数，生成节瘦身之后已无人调用 —— 规范节里那两条
+# 「一版一个 out」「先跑 check_code.py」是**判据摘要**，完整命令去 check_code.py 看。
+# 需要完整契约时直接 `import check_code` 取，别在这里再养一份转发。
 
 
 def _setup_stdout() -> None:
@@ -950,15 +945,15 @@ def _tree_lines(area_name: str, profile: Profile,
 
 def _section_head(area_name: str, profile: Profile,
                   mapping: dict[str, str]) -> list[str]:
-    """规范节的开头：标题、说明、profile 声明、树。"""
+    """规范节的开头：标题、profile 声明、树。
+
+    树里已经标了「必需 / 弹性」与说明，故不再另立必需表、弹性表 ——
+    那两张表是把同一批信息换个形状再写一遍。
+    """
     out: list[str] = [EMIT_HEADER, "", "## 一、目录与文件树（硬性）", ""]
     out.append(
-        f"`{area_name}/` 下每个版本一个独立目录，互不写入。"
-        "**下面每一项都是规则**，不是建议：违反 = 文件审计 FAIL。"
-    )
-    out.append("")
-    out.append(
-        f"本区用 **`{profile.title}`** 这套 profile —— {profile.intro}"
+        f"`{area_name}/` 下每版一个独立目录，互不写入。"
+        "**违反下列任一条 = 审计 FAIL**；理由与排障见 `poly-version-generator/SKILL.md`。"
     )
     out.append("")
     out.append(f"- `profile` = `{profile.title}`")
@@ -983,80 +978,50 @@ def _mapping_block(mapping: dict[str, str]) -> list[str]:
 
 
 def _required_tables(profile: Profile, mapping: dict[str, str]) -> list[str]:
-    out: list[str] = []
-    out.append("**必需**（缺一即 FAIL）")
-    out.append("")
-    out.append("| 路径 | 说明 |")
-    out.append("|------|------|")
-    for tmpl, required, why in profile.spec:
-        if required:
-            out.append(f"| `{_expand(_posix(tmpl), mapping)}` | {why} |")
-    out.append("")
+    """必需 / 弹性项 —— 已由树里的「必需 / 弹性」标注承担，此处不再重复成表。
 
-    elastic = [(t, w) for t, r, w in profile.spec if not r]
-    if elastic:
-        out.append("**弹性区**（可自由增删，风格差异的落点）")
-        out.append("")
-        out.append("| 目录 | 说明 |")
-        out.append("|------|------|")
-        for tmpl, why in elastic:
-            out.append(f"| `{_expand(_posix(tmpl), mapping)}` | {why} |")
-        out.append("")
-    return out
+    保留函数而非删除：`_required_tables` 是 profile 形状变化时的唯一收口点，
+    真要恢复表格从这里加回即可。
+    """
+    return []
 
 
 def _doc_layer_block() -> list[str]:
-    """文档层：区根只有一份 md，版本内一份不留。"""
-    out: list[str] = []
-    out.append("**文档只有区根一份**（硬性）")
-    out.append("")
-    out.append(
-        f"整个版本区只留 `{AREA_SUMMARY}` 这一份 md（区根），"
-        "**版本目录里不放任何文档**。总结只写两节：目录与文件树（生成）、"
-        "任务与版本 → 作者映射。"
-    )
-    out.append("")
-    return out
+    """文档层：区根只有一份 md，版本内一份不留。
+
+    已并入 `build_poly_version_section` 的硬规则第 2 条（「版本目录里不放任何 md」），
+    不再单独成段 —— 同一件事写两遍就是冗余。保留函数以便需要时恢复独立小节。
+    """
+    return []
 
 
 def _footer_notes() -> list[str]:
-    """两个 builder 共用的收尾：本规范不管代码怎么写。"""
+    """收尾：一句边界声明 —— 本规范不管代码怎么写。"""
     return [
-        "> 各版本的抽象方式、模块拆分、命名细节**不受本规范约束** —— 那正是风格差异的体现。",
-        "> 本规范只管「放在哪、叫什么」，不管「怎么写」。",
+        "> 抽象方式、模块拆分、命名细节各版自定 —— 本规范只管「放在哪、叫什么」。",
         "",
     ]
 
 def build_poly_version_section(area_name: str, mapping: dict[str, str],
                                profile: Profile = POLY_VERSION) -> str:
-    """poly-version profile 的规范节。
+    """poly-version profile 的规范节（**只列硬规则，不复述理由**）。
 
     `profile` 必须是**解析过配置行之后**的那份（`_apply_config` 的产物）——
     生成节里的必需清单、交付用词都得跟审计实际执行的规则一致。
+
+    体量约定：区文档是**给人查的速查表**，不是规范全文。理由、排障、沿革一律
+    留在 SKILL.md 与 references/ 里 —— 7 个区各存一份 80 行规则，等于把同一份
+    规范抄了 7 遍，改一处要同步 7 处。故本节只保留「违反即 FAIL」的判据本身。
     """
     out: list[str] = _section_head(area_name, profile, mapping)
     out.extend(_mapping_block(mapping))
     out.extend(_required_tables(profile, mapping))
 
     src_dir = _expand("src", mapping)
-    out.append(
-        f"**`{src_dir}/` 内部不受约束**：几个子目录、几个源文件、怎么分包一律自定，审计不看。"
-    )
-    out.append("")
-
-    out.append("**禁止**")
-    out.append("")
-    fixed = "、".join(
-        f"`{_expand(_posix(t), mapping)}`"
-        for t, req, _ in profile.spec if req and "/" not in t
-    )
-    # 编号动态排，改条目时不用同步序号
     rules: list[str] = [
-        f"禁止改 {fixed} 这几个名字。"
-        "「顶层不许多放文件」指源文件与改名 —— 上表列出的产物都是许可的。"
-        if fixed else
-        "顶层不许多放产物文件 —— 上表列出的产物都是许可的。",
+        f"顶层只许上表列出的目录；`{src_dir}/` 内部结构自定，审计不看。",
     ]
+
     # 入口名：**建议**可区分，不强制。
     #
     # 曾经写「禁止把入口改名」，与 check_code.py 的 build_run_contract 相反 ——
@@ -1066,75 +1031,41 @@ def build_poly_version_section(area_name: str, mapping: dict[str, str],
     # 统一为：建议保持可区分，不强制；改了名就同步区文档的 `entry` 行。
     if profile.entry:
         rules.append(
-            "**建议**各版入口名可区分（如 `ShapeMain`、`CarMain`），便于识别与避免 "
-            "classpath 撞名；**不强制**。一旦改名，同步更新区文档的 `entry` 行。"
+            "**建议**各版入口名可区分（如 `ShapeMain`、`CarMain`）以免 classpath 撞名，"
+            "不强制；改名后同步区文档的 `entry` 行。"
         )
-    # 这两条只在区文档**声明了**对应产物时才写：`required` 一旦覆盖，
-    # 未声明的产物就不在审计范围内，再列出来就是把规则指向不存在的文件，
-    # 而「多出顶层文件」还会把它判成违规（见 `_top_level_strays`）。
-    declared = {_expand(_posix(t), mapping) for t, _, _ in profile.spec}
-    raw_templates = {t for t, _, _ in profile.spec}
-    if "run_output.txt" in declared:
-        rules.append("禁止手写或编辑 `run_output.txt` —— 必须由程序运行重定向产生，改过即作废。")
-    if any(g.lower().endswith(".docx") for _, g in profile.glob_required) \
-            or any(t.lower().endswith(".docx") for t in raw_templates):
-        rules.append("禁止把报告 docx 放进子目录，它必须在版本根目录。")
-    rules.append(f"禁止在版本目录里另立任何 md —— 文档只有区根一份 `{AREA_SUMMARY}`。")
-    rules.append(
-        "禁止把检查报告写进版本目录 —— `check_code.py` 的报告落在 `<out根>/_reports/`，"
-        "审计从那里读。"
-    )
-    for i, rule in enumerate(rules, 1):
-        out.append(f"{i}. {rule}")
-    out.append("")
+
+    rules.append(f"版本目录里不放任何 md —— 文档只有区根一份 `{AREA_SUMMARY}`。")
+    rules.append("检查报告不放版本目录 —— 落在 `<out根>/_reports/`，审计从那里读。")
 
     # ── 交付源码的用词限制（由 JAVA_FORBIDDEN_* 派生，勿手抄到别处）──
     # 词表是 Java 课程场景的（中文风格名/设计模式名/文档简称），且 `java_checks = off`
-    # 会把整个词表清空。空词表还照抄这三条，就是在给一个**审计根本不查**的规则
+    # 会把整个词表清空。空词表还照抄这条，就是在给一个**审计根本不查**的规则
     # 写规范文字 —— 按 `java_checks` 的实际状态生成，别只按 profile。
     words = profile.java_forbidden_words
     if words:
-        out.append("**交付源码里不得出现这些词**（硬性）")
-        out.append("")
-        out.append(
-            "各版要能当**独立的人写的**代码交出去，故源码里不得留横向对照的内部概念。禁止三类："
+        rules.append(
+            "交付源码不得出现横向对照词汇（版本号 `v01`、风格名、设计模式名、"
+            f"`{words[0]}` 等）—— 每份要能当独立的人写的代码交出去。"
         )
-        out.append("")
-        # 三类按位置取；词表不足三段时只生成存在的那些，避免 IndexError / 空条目
-        style, mode, doc_word = words[1:4], words[4:], words[0]
-        if style:
-            out.append(
-                "1. **版本代号与风格名**：" + "、".join(f"`{w}`" for w in style)
-                + "；以及 `v01`、`v04` 这类版本号（版本号只存在于区根 "
-                + f"`{AREA_SUMMARY}` 里）。"
-            )
-        if mode:
-            out.append(
-                "2. **设计模式名**：" + "、".join(f"`{w}`" for w in mode) + "。"
-            )
-        if doc_word:
-            out.append(
-                "3. **本项目文档的规则简称**：`" + doc_word + "`（含 `"
-                + doc_word + " 4.1` 这类带编号的引用）。"
-            )
-        out.append("")
     if profile.java_header_command_check:
-        out.append(
-            "另外禁止在**文件头**抄「编译 / 运行」命令行（形如 `编译：javac …`、"
-            "`运行：java …`）；**行内**提到 `javac` 不算违规。"
-        )
-        out.append("")
-    if words:
-        out.append(
-            "> **例外**：「实验一 合并排序」不算禁用词 —— 它就是实验题目。"
-        )
-        out.append("")
-
-    out.extend(_doc_layer_block())
+        rules.append("文件头不得抄「编译 / 运行」命令行（行内提到 `javac` 不算）。")
 
     # ── 编译与运行约定（唯一真源在 check_code.py，勿手抄到别处）──
     if profile.code_checks:
-        out.append(build_run_contract(area_name=area_name))
+        rules.append(
+            "一版 = 一个 out 目录 = 一个工作目录；整套编译（`$(find src -name '*.java')`，"
+            "带 `-implicit:none`），绝不只编入口。"
+        )
+        rules.append(
+            f"先跑 `check_code.py {area_name}` 全 PASS，再跑审计 —— 未 PASS 不得进入下一步。"
+        )
+
+    out.append("**硬规则**")
+    out.append("")
+    for i, rule in enumerate(rules, 1):
+        out.append(f"{i}. {rule}")
+    out.append("")
 
     out.extend(_footer_notes())
     return "\n".join(out)
