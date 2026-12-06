@@ -1,19 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic chapter and manuscript checks for novel-writer.
-
-已知踩坑（2026-08-11 实战 100 章后记录）：
-- 「三字」指标 = 全文"三"字出现次数（≤8）。角色名含"三"（如钱三金）会误爆阈值——
-  用 --exclude-words 列出这些词，脚本自动从其"三"字计数中扣除（如 --exclude-words 钱三金）。
-- 感知词表：后脖算感知、后颈不算（词表里只有"后脖"）——审校时勿用"后颈"凑感知句，
-  也不用纠正作者写"后颈"（真实身体感受，不算违规）。
-- 本文件基于 Yunshiro/yunn-skills novel-writer 原版硬化（加 --exclude-words），
-    其余规则与上游保持一字不差，避免与上游 diff 混乱。
-
-本项目增强规则：
-- 章节标题格式、文件章号和平台标题长度为硬性检查。
-- 第一章前 800 字必须出现身体感官；其他章节不重复应用这条开篇规则。
-- Windows 控制台统一使用 UTF-8 输出，避免中文网文检查在 GBK 控制台崩溃。
-"""
+"""Deterministic chapter and manuscript checks for novel-writer."""
 
 from __future__ import annotations
 
@@ -89,7 +75,6 @@ BASE_RULES = (
 def read_body(path: Path) -> tuple[str, str, list[int]]:
     text = path.read_text(encoding="utf-8-sig")
     lines = text.splitlines()
-    # 只剥离首行章节标题；正文中的其他 Markdown 标记必须被检测出来。
     body = "\n".join(lines[1:]) if lines and lines[0].lstrip().startswith("#") else text
     paragraphs = [part.strip() for part in body.splitlines() if part.strip()]
     lengths = [len(re.sub(r"\s", "", part)) for part in paragraphs]
@@ -146,7 +131,6 @@ def validate_title(path: Path, platform: str, title_limit: int | None = None) ->
     extra_headings = re.findall(r"^\s*#{1,6}\s", "\n".join(text.splitlines()[1:]), re.MULTILINE)
     if extra_headings:
         failures.append("正文包含额外 Markdown 标题")
-    # 文件名参与稿件排序，优先用它决定“第一章”规则；标题错误时仍不能绕过首章检查。
     chapter_number = file_number if file_number is not None else title_number
     return failures, chapter_number
 

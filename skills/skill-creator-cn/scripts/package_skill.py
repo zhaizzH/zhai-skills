@@ -29,7 +29,6 @@ def package_skill(skill_path, output_dir=None):
     """
     skill_path = Path(skill_path).resolve()
 
-    # 验证技能文件夹存在
     if not skill_path.exists():
         print(f"错误：未找到技能文件夹：{skill_path}")
         return None
@@ -38,13 +37,11 @@ def package_skill(skill_path, output_dir=None):
         print(f"错误：路径不是目录：{skill_path}")
         return None
 
-    # 验证 SKILL.md 存在
     skill_md = skill_path / "SKILL.md"
     if not skill_md.exists():
         print(f"错误：在 {skill_path} 中未找到 SKILL.md")
         return None
 
-    # 打包前运行验证
     print("正在验证技能...")
     valid, message = validate_skill(skill_path)
     if not valid:
@@ -53,7 +50,6 @@ def package_skill(skill_path, output_dir=None):
         return None
     print(f"{message}\n")
 
-    # 确定输出位置
     skill_name = skill_path.name
     if output_dir:
         output_path = Path(output_dir).resolve()
@@ -63,13 +59,10 @@ def package_skill(skill_path, output_dir=None):
 
     zip_filename = output_path / f"{skill_name}.zip"
 
-    # 创建 zip 文件
     try:
         with zipfile.ZipFile(zip_filename, 'w', zipfile.ZIP_DEFLATED) as zipf:
-            # 遍历技能目录
             for file_path in skill_path.rglob('*'):
                 if file_path.is_file():
-                    # 计算 zip 中的相对路径
                     arcname = file_path.relative_to(skill_path.parent)
                     zipf.write(file_path, arcname)
                     print(f"  已添加：{arcname}")

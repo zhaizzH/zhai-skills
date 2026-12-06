@@ -201,15 +201,12 @@ def init_skill(skill_name, path):
     返回：
         创建的技能目录路径，如果出错则返回 None
     """
-    # 确定技能目录路径
     skill_dir = Path(path).resolve() / skill_name
 
-    # 检查目录是否已存在
     if skill_dir.exists():
         print(f"错误：技能目录已存在：{skill_dir}")
         return None
 
-    # 创建技能目录
     try:
         skill_dir.mkdir(parents=True, exist_ok=False)
         print(f"已创建技能目录：{skill_dir}")
@@ -217,7 +214,6 @@ def init_skill(skill_name, path):
         print(f"创建目录时出错：{e}")
         return None
 
-    # 从模板创建 SKILL.md
     skill_title = title_case_skill_name(skill_name)
     skill_content = SKILL_TEMPLATE.format(
         skill_name=skill_name,
@@ -232,9 +228,7 @@ def init_skill(skill_name, path):
         print(f"创建 SKILL.md 时出错：{e}")
         return None
 
-    # 创建带有示例文件的资源目录
     try:
-        # 创建 scripts/ 目录和示例脚本
         scripts_dir = skill_dir / 'scripts'
         scripts_dir.mkdir(exist_ok=True)
         example_script = scripts_dir / 'example.py'
@@ -242,14 +236,12 @@ def init_skill(skill_name, path):
         example_script.chmod(0o755)
         print("已创建 scripts/example.py")
 
-        # 创建 references/ 目录和示例参考文档
         references_dir = skill_dir / 'references'
         references_dir.mkdir(exist_ok=True)
         example_reference = references_dir / 'api_reference.md'
         example_reference.write_text(EXAMPLE_REFERENCE.format(skill_title=skill_title))
         print("已创建 references/api_reference.md")
 
-        # 创建 assets/ 目录和示例素材占位符
         assets_dir = skill_dir / 'assets'
         assets_dir.mkdir(exist_ok=True)
         example_asset = assets_dir / 'example_asset.txt'
@@ -259,7 +251,6 @@ def init_skill(skill_name, path):
         print(f"创建资源目录时出错：{e}")
         return None
 
-    # 打印后续步骤
     print(f"\n技能 '{skill_name}' 已成功初始化于 {skill_dir}")
     print("\n后续步骤：")
     print("1. 编辑 SKILL.md 完成待办事项并更新描述")
