@@ -38,12 +38,51 @@ MAPPING_RE = CONFIG_RE
 PROFILE_RE = CONFIG_RE
 
 CONFIG_KEYS: tuple[str, ...] = (
-    "entry", "required", "java_checks", "code_checks",
+    "source_root", "entry", "required", "java_checks", "code_checks",
 )
 
 CONFIG_LIST_KEYS: tuple[str, ...] = ("required",)
 
 PROFILE_KEY = "profile"
+
+SOURCE_ROOT_REQUIRED = """× 区文档没有声明 `source_root` —— 本技能**不默认 `vNN/src/`**。
+
+先问清用户版本区的实际结构，再在区根 `项目总结.md` 里补一行：
+
+    - `source_root` = `src`          # 源码直接放 vNN/src/
+    - `source_root` = `demo/src`     # 外面包了一层 demo/
+
+源码根相对 `vNN/` 写。未声明前不跑审计 —— 猜错结构会让整批版本误报 FAIL，
+而那种 FAIL 反映的是「规范没覆盖这个项目」，不是「项目做错了」。"""
+
+
+def _normalize_source_root(raw: str) -> str:
+    """校验并归一 `source_root`：必须是 `vNN/` 下的相对路径。"""
+    val = raw.strip().replace("\\", "/")
+    if not val.strip():
+        raise SystemExit("× `source_root` 不能为空 —— 写明源码根相对 `vNN/` 的路径，如 `src` 或 `demo/src`")
+    # 绝对路径必须先拒：strip("/") 会把 `/etc` 悄悄变成 `etc`，看着像合法相对路径。
+    if val.startswith("/") or re.match(r"^[A-Za-z]:", val):
+        raise SystemExit(
+            f"× `source_root` 必须是相对 `vNN/` 的路径，不能是绝对路径：`{raw}`")
+    parts = [p for p in val.split("/") if p not in ("", ".")]
+    if not parts:
+        raise SystemExit(f"× `source_root` 归一后为空：`{raw}`")
+    if ".." in parts:
+        raise SystemExit(f"× `source_root` 不能含 `..`（必须落在 `vNN/` 内）：`{raw}`")
+    return "/".join(parts)
+
+
+def require_source_root(area_root: Path) -> str:
+    """读区文档声明的 `source_root`；未声明就拒绝运行。
+
+    `check_code.py` 从这里取 —— 两个脚本必须用同一个源码根，否则一个按 `src`
+    查、一个按 `demo/src` 查，结论互相矛盾。
+    """
+    _mapping, _key, config, _doc = _read_area_meta(area_root)
+    if "source_root" not in config:
+        raise SystemExit(SOURCE_ROOT_REQUIRED)
+    return _normalize_source_root(config["source_root"])
 
 DEAD_MAPPING_KEYS: tuple[str, ...] = ("模块",)
 
@@ -95,6 +134,7 @@ class Profile:
     code_checks: bool = True
     allowed_root_suffixes: frozenset[str] = frozenset()
     stray_hint: str = ""
+    source_root: str = "src"
 
 
 JAVA_FORBIDDEN_WORDS: tuple[str, ...] = (
@@ -110,18 +150,16 @@ JAVA_HEADER_LINES = 15
 POLY_VERSION = Profile(
     key="poly-version",
     title="poly-version",
-    intro="同一任务由 N 个人各写一版，整体结构相同、内部细节各异，故只锁 `src/`。",
-    spec=(
-        ("src/", True,
-         "该版本的完整源码。建议整体结构与其它版一致（diff 有锚点），"
-         "内部结构一律自定；IDE 元数据不收录"),
-    ),
+    intro="同一任务由 N 个人各写一版，整体结构相同、内部细节各异；"
+          "源码根由区文档的 `source_root` 声明，本 profile 不预设它在哪。",
+    spec=(),
     glob_required=(),
     java_forbidden_words=JAVA_FORBIDDEN_WORDS,
     java_forbidden_re=JAVA_FORBIDDEN_RE,
     java_header_command_check=True,
     allowed_root_suffixes=frozenset(),
-    stray_hint="版本根只该有 src/（IDE 文件不入库，探针与构建产物放仓库根）",
+    stray_hint="版本根只该有源码根（及其包装层）；IDE 文件不入库，构建产物放仓库根",
+    source_root="src",
 )
 
 SOURCE_SNAPSHOT = None
@@ -209,11 +247,17 @@ def _posix(p: str | Path) -> str:
 
 def _source_files(version_dir: Path, profile: Profile) -> list[Path]:
     """交付源码文件集（相对 vNN/ 的路径）—— 用词检查的对象。"""
-    src = version_dir / "src"
+    root = Path(profile.source_root)
+    src = version_dir / root
     if not src.is_dir():
         return []
     return [p for p in _actual_files(version_dir)
-            if p.parts[0] == "src" and _is_text_file(version_dir / p)]
+            if _is_under(p, root) and _is_text_file(version_dir / p)]
+
+
+def _is_under(rel: Path, root: Path) -> bool:
+    """`rel` 是否落在 `root` 之下（`root` 相对 vNN/，可有多层）。"""
+    return rel.parts[: len(root.parts)] == root.parts
 
 def _is_text_file(path: Path) -> bool:
     """是不是文本文件：能整份解码为 UTF-8 就算。"""
@@ -255,8 +299,8 @@ def _allowed_root_names(mapping: dict[str, str], profile: Profile) -> set[str]:
 
 
 def _allowed_root_dirs(mapping: dict[str, str], profile: Profile) -> set[str]:
-    """版本根允许出现的目录名（弹性区 + 必需目录）。`src/` 恒为允许的。"""
-    allowed: set[str] = {"src"}
+    """版本根允许出现的目录名（源码根的包装层 + 弹性区）。"""
+    allowed: set[str] = {Path(profile.source_root).parts[0]}
     for tmpl, _, _ in profile.spec:
         if tmpl.endswith("/"):
             allowed.add(Path(_expand(tmpl, mapping)).name)
@@ -299,8 +343,9 @@ def audit_version(version_dir: Path, mapping: dict[str, str],
         if (version_dir / name).exists():
             problems.append(f"版本目录里不该有 {name}（它是区根共享的文档，只有一份）")
 
-    if not (version_dir / "src").is_dir():
-        problems.append("缺必需目录 src/")
+    root = Path(profile.source_root)
+    if not (version_dir / root).is_dir():
+        problems.append(f"缺源码根 {_posix(root)}/（区文档声明的 `source_root`）")
     for tmpl, required, why in profile.spec:
         if not required:
             continue
@@ -312,7 +357,7 @@ def audit_version(version_dir: Path, mapping: dict[str, str],
 
         if _is_placeholder(tmpl, mapping):
             continue
-        rel = Path("src") / _expand(tmpl, mapping)
+        rel = root / _expand(tmpl, mapping)
         if not (version_dir / rel).is_file():
             problems.append(f"缺必需文件 {_posix(rel)}")
 
@@ -355,9 +400,9 @@ def audit_version(version_dir: Path, mapping: dict[str, str],
     if profile.code_checks:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import check_code as _cc
-        root = out_root or version_dir.parent.parent / "out"
-        report = _cc.report_path(root, version_dir.name)
-        if not (version_dir / "src").is_dir():
+        reports_root = out_root or version_dir.parent.parent / "out"
+        report = _cc.report_path(reports_root, version_dir.name)
+        if not (version_dir / root).is_dir():
             pass
         elif not report.is_file():
             problems.append(
@@ -398,10 +443,12 @@ def find_versions(area_root: Path) -> list[Path]:
 def _apply_config(profile: Profile, config: dict[str, str],
                   notes: list[str], mapping: dict[str, str] | None = None) -> Profile:
     """把区文档里的配置覆盖应用到 profile 上，返回展开后的 profile。"""
-    if not config:
-        return profile
+    if "source_root" not in config:
+        raise SystemExit(SOURCE_ROOT_REQUIRED)
 
-    changes: dict[str, object] = {}
+    changes: dict[str, object] = {
+        "source_root": _normalize_source_root(config["source_root"]),
+    }
 
     if "java_checks" in config:
         raw = config["java_checks"].strip().lower()
@@ -557,13 +604,16 @@ def _pad(s: str, width: int) -> str:
 
 
 def _tree_rows(profile: Profile, mapping: dict[str, str]) -> list[tuple[int, str]]:
-    """把 AREA_FILES + SPEC 摊平成 (缩进级, 文本)；级 0 = 区根，级 1 = vNN/ 内，级 2 = 目录内。"""
+    """把 AREA_FILES + 源码根 + SPEC 摊平成 (缩进级, 文本)；级 0 = 区根，级 1 = vNN/ 内，级 2 = 目录内。"""
     rows: list[tuple[int, str]] = []
     for name, why in AREA_FILES:
         note = "（本文件）" if name == AREA_SUMMARY else ""
         rows.append((0, f"{_pad(name, 24)}← 区根共享：{why}{note}"))
 
     rows.append((0, "vNN/"))
+    root = Path(profile.source_root)
+    rows.append((1, f"{_pad(_posix(root) + '/', 24)}← 必需：源码根（`source_root`）。"
+                     f"内部结构自定，建议各版一致以便 diff"))
     for tmpl, required, why in profile.spec:
         mark = "必需" if required else "弹性"
         if tmpl.endswith("/"):
@@ -609,6 +659,7 @@ def _section_head(area_name: str, profile: Profile,
     )
     out.append("")
     out.append(f"- `profile` = `{profile.title}`")
+    out.append(f"- `source_root` = `{profile.source_root}`")
     out.append("")
     out.append("```")
     out.extend(_tree_lines(area_name, profile, mapping))
@@ -653,9 +704,11 @@ def build_poly_version_section(area_name: str, mapping: dict[str, str],
     out.extend(_mapping_block(mapping))
     out.extend(_required_tables(profile, mapping))
 
-    src_dir = _expand("src", mapping)
+    src_dir = profile.source_root
     rules: list[str] = [
         f"顶层只许上表列出的目录；`{src_dir}/` 内部结构自定，审计不看。",
+        f"源码根由 `source_root` 声明（当前 `{src_dir}`）—— **本技能不默认 `vNN/src/`**，"
+        "换结构就改这一行。",
     ]
 
     if profile.entry:
@@ -678,8 +731,8 @@ def build_poly_version_section(area_name: str, mapping: dict[str, str],
 
     if profile.code_checks:
         rules.append(
-            "一版 = 一个 out 目录 = 一个工作目录；整套编译（`$(find src -name '*.java')`，"
-            "带 `-implicit:none`），绝不只编入口。"
+            f"一版 = 一个 out 目录 = 一个工作目录；整套编译"
+            f"（`$(find {src_dir} -name '*.java')`，带 `-implicit:none`），绝不只编入口。"
         )
         rules.append(
             f"先跑 `check_code.py {area_name}` 全 PASS，再跑审计 —— 未 PASS 不得进入下一步。"

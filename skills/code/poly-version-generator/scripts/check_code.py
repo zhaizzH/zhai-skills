@@ -49,6 +49,17 @@ def find_versions(area_root: Path) -> list[Path]:
     return sorted(p for p in area_root.iterdir()
                   if p.is_dir() and re.fullmatch(r"v\d+", p.name))
 
+
+def _declared_source_root(area_root: Path) -> str:
+    """源码根由区文档的 `source_root` 声明；未声明就拒绝运行。
+
+    真源在 `audit_layout.require_source_root` —— 两个脚本必须用同一个源码根，
+    否则一个按 `src` 查、一个按 `demo/src` 查，结论互相矛盾。
+    """
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import audit_layout as _al
+    return _al.require_source_root(area_root)
+
 def source_files(src: Path) -> list[Path]:
     """`src/` 下所有参与检查的源文件（相对 src 的路径）。"""
     if not src.is_dir():
@@ -67,10 +78,10 @@ def declared_fqn(text: str, rel: Path) -> str:
     name = t.group(1) if t else rel.stem
     return f"{pkg}.{name}" if pkg else name
 
-def check_static(version_dir: Path) -> list[str]:
+def check_static(version_dir: Path, source_root: str = "src") -> list[str]:
     """静态检查：重复全限定名 + 未解析的本树 import。不依赖 JDK。"""
     problems: list[str] = []
-    src = version_dir / "src"
+    src = version_dir / source_root
     files = source_files(src)
     if not files:
         return problems
@@ -106,10 +117,11 @@ def check_static(version_dir: Path) -> list[str]:
 def _tool_available(tool: str) -> bool:
     return shutil.which(tool) is not None
 
-def check_compile(version_dir: Path, javac: str, out_root: Path) -> list[str]:
+def check_compile(version_dir: Path, javac: str, out_root: Path,
+                  source_root: str = "src") -> list[str]:
     """整套编译到**本版专属** out 目录。绝不只编入口。"""
     problems: list[str] = []
-    src = version_dir / "src"
+    src = version_dir / source_root
     files = source_files(src)
     if not files or not any(f.suffix == ".java" for f in files):
         return problems
@@ -141,7 +153,8 @@ def check_compile(version_dir: Path, javac: str, out_root: Path) -> list[str]:
         problems.append("有 *Main 源文件，但编译产物里没有对应的 Main.class —— 检查包声明或类名")
     return problems
 
-def check_classpath_hygiene(version_dir: Path, out_root: Path) -> list[str]:
+def check_classpath_hygiene(version_dir: Path, out_root: Path,
+                            source_root: str = "src") -> list[str]:
     """本版 out 目录必须专属：兄弟版本的 out 不得被复用。"""
     problems: list[str] = []
     for name in BUILD_DIRS:
@@ -151,7 +164,7 @@ def check_classpath_hygiene(version_dir: Path, out_root: Path) -> list[str]:
                 f"版本目录里有 {name}/ —— 构建产物不属于版本产物；"
                 "把它放到仓库根，且**每版一个独立 out 目录**（out/<版本名>）"
             )
-    own_stems = {f.stem.split("$", 1)[0] for f in source_files(version_dir / "src")}
+    own_stems = {f.stem.split("$", 1)[0] for f in source_files(version_dir / source_root)}
     own = out_root / version_dir.name
     if own.is_dir():
         foreign = [p.name for p in own.rglob("*.class")
@@ -163,10 +176,11 @@ def check_classpath_hygiene(version_dir: Path, out_root: Path) -> list[str]:
             )
     return problems
 
-def audit_version(version_dir: Path, javac: str, out_root: Path) -> list[str]:
-    problems = check_static(version_dir)
-    problems.extend(check_classpath_hygiene(version_dir, out_root))
-    problems.extend(check_compile(version_dir, javac, out_root))
+def audit_version(version_dir: Path, javac: str, out_root: Path,
+                  source_root: str = "src") -> list[str]:
+    problems = check_static(version_dir, source_root)
+    problems.extend(check_classpath_hygiene(version_dir, out_root, source_root))
+    problems.extend(check_compile(version_dir, javac, out_root, source_root))
     return problems
 
 def report_path(out_root: Path, version_name: str) -> Path:
@@ -182,19 +196,19 @@ def _write_report(out_root: Path, version_dir: Path, problems: list[str]) -> Non
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-def build_run_contract(area_name: str) -> str:
+def build_run_contract(area_name: str, source_root: str = "src") -> str:
     """规范节里「编译与运行」一节的正文 —— 唯一真源，`audit_layout.py` 从这里取。"""
     out: list[str] = []
     out.append("**每个版本独立编译、独立 out、独立工作目录**（硬性）：")
     out.append("")
     out.append("```bash")
     out.append("# 在 vNN/ 里执行；每版一个独立 out 目录，绝不共用")
-    out.append("javac -encoding UTF-8 -implicit:none -d ../out/vNN $(find src -name '*.java')")
+    out.append(f"javac -encoding UTF-8 -implicit:none -d ../out/vNN $(find {source_root} -name '*.java')")
     out.append("java  -cp ../out/vNN Main")
     out.append("```")
     out.append("")
     out.append("1. **一个版本 = 一个 out 目录 = 一个工作目录。**")
-    out.append("2. **绝不只编入口。** 永远 `$(find src -name '*.java')` 整套编译。")
+    out.append(f"2. **绝不只编入口。** 永远 `$(find {source_root} -name '*.java')` 整套编译。")
     out.append("3. **带 `-implicit:none`。**")
     out.append("")
     out.append(
@@ -210,7 +224,7 @@ def build_run_contract(area_name: str) -> str:
     return "\n".join(out)
 
 def cmd_check(area_root: Path, only: str | None, javac: str,
-              out_root: Path) -> int:
+              out_root: Path, source_root: str = "src") -> int:
     versions = find_versions(area_root)
     if not versions:
         print(f"× {_posix(area_root)}/ 下没有 vNN 形式的版本目录")
@@ -223,12 +237,13 @@ def cmd_check(area_root: Path, only: str | None, javac: str,
 
     out_root.mkdir(parents=True, exist_ok=True)
     print(f"检查 {_posix(area_root)}/ —— 共 {len(versions)} 个版本")
+    print(f"源码根：vNN/{source_root}/   （由区文档的 `source_root` 声明）")
     print(f"编译输出：{_posix(out_root)}/<版本名>/   （每版独立，绝不共用）")
     print()
 
     failed = 0
     for v in versions:
-        problems = audit_version(v, javac, out_root)
+        problems = audit_version(v, javac, out_root, source_root)
         _write_report(out_root, v, problems)
         if problems:
             failed += 1
@@ -270,7 +285,8 @@ def main(argv: list[str] | None = None) -> int:
 
     out_root = args.out_root or (area_root.parent / "out")
     out_root = out_root.resolve()
-    return cmd_check(area_root, args.only, args.javac, out_root)
+    source_root = _declared_source_root(area_root)
+    return cmd_check(area_root, args.only, args.javac, out_root, source_root)
 
 if __name__ == "__main__":
     sys.exit(main())
